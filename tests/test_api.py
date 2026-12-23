@@ -1,0 +1,81 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from gateway.identity import Identity, issue_token
+from gateway.main import create_app
+from gateway.policy import Decision, PolicyUnavailable
+
+KEY = "test-only-signing-key-with-more-than-32-bytes"
+
+
+class GatewayApiTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.env = patch.dict(os.environ, {
+            "TOOLGATE_SIGNING_KEY": KEY,
+            "TOOLGATE_DB": str(Path(self.temp.name) / "decisions.sqlite"),
+            "TOOLGATE_TASKS": "config/tasks.json",
+        })
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        self.policy = patch("gateway.main.OpaClient")
+        policy_class = self.policy.start()
+        self.addCleanup(self.policy.stop)
+        self.evaluate = policy_class.return_value.evaluate
+        self.evaluate.return_value = Decision("allow", "files.finance_read", "Allowed.")
+        self.tool = patch("gateway.main.http_tool")
+        self.execute = self.tool.start().return_value
+        self.addCleanup(self.tool.stop)
+        self.execute.return_value = {"content": "Synthetic summary."}
+        self.client = TestClient(create_app())
+        self.addCleanup(self.client.close)
+        self.token = issue_token(Identity("finance-agent", "finance-user"), KEY.encode())
+        self.body = {
+            "task_id": "finance-summary",
+            "tool": "read_file",
+            "arguments": {"path": "finance/summary.txt"},
+        }
+
+    def request(self):
+        return self.client.post("/tools/call", json=self.body,
+                                headers={"Authorization": f"Bearer {self.token}"})
+
+    def test_allowed_request_reaches_tool(self):
+        response = self.request()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "executed")
+        self.execute.assert_called_once_with(self.body["arguments"])
+
+    def test_denial_never_calls_tool(self):
+        self.evaluate.return_value = Decision("deny", "files.private", "Access denied.")
+        response = self.request()
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()["detail"]["rule_id"], "files.private")
+        self.execute.assert_not_called()
+
+    def test_opa_failure_returns_service_unavailable(self):
+        self.evaluate.side_effect = PolicyUnavailable("offline")
+        self.assertEqual(self.request().status_code, 503)
+        self.execute.assert_not_called()
+
+    def test_missing_token_is_rejected(self):
+        response = self.client.post("/tools/call", json=self.body)
+        self.assertEqual(response.status_code, 401)
+        self.execute.assert_not_called()
+
+    def test_invalid_payload_is_rejected(self):
+        self.body["agent_id"] = "finance-agent"
+        self.assertEqual(self.request().status_code, 422)
+        self.execute.assert_not_called()
+
+    def test_other_task_is_rejected(self):
+        self.body["task_id"] = "unassigned"
+        self.assertEqual(self.request().status_code, 403)
+        self.evaluate.assert_not_called()
+        self.execute.assert_not_called()

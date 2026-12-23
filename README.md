@@ -56,3 +56,22 @@ Change the path to `legal/contract.txt` to check the denial response.
 These commands require a POSIX shell such as the macOS default zsh.
 Do not share the signing key or token. The development token issuer runs
 locally and is not an HTTP endpoint.
+
+## Day 1 verification
+
+Install development dependencies with `python -m pip install -e '.[dev]'`,
+then run `python -m unittest discover -s tests -v`. API tests use a policy
+stub; they do not replace the Compose integration check.
+
+With the signing key set in `.env`, run:
+
+```sh
+docker compose run --rm --no-deps opa test /policies -v
+docker compose up --build -d
+docker compose exec -T gateway python -m gateway.smoke
+```
+
+The smoke check sends an allowed and a denied request through the running
+gateway, OPA and file service. If the services are still starting, retry the
+smoke check once they are ready. See [architecture](docs/architecture.md) for
+the current security boundaries and development limitations.

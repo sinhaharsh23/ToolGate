@@ -1,0 +1,7 @@
+{
+  "finance-summary": {
+    "agent_id": "finance-agent",
+    "user_id": "finance-user",
+    "scope": ["read_file"]
+  }
+}

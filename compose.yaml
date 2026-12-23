@@ -1,0 +1,25 @@
+services:
+  opa:
+    image: openpolicyagent/opa:1.0.1
+    command: ["run", "--server", "--addr=0.0.0.0:8181", "/policies/authz.rego"]
+    volumes:
+      - ./policies:/policies:ro
+  files:
+    build: .
+    command: ["python", "-m", "gateway.mock_server"]
+  gateway:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      FILES_TOOL_URL: http://files:8001/read-file
+      OPA_URL: http://opa:8181
+      TOOLGATE_SIGNING_KEY: ${TOOLGATE_SIGNING_KEY:?Set TOOLGATE_SIGNING_KEY in .env}
+      TOOLGATE_DB: /app/data/toolgate.sqlite
+    volumes:
+      - gateway-data:/app/data
+    depends_on:
+      - opa
+      - files
+volumes:
+  gateway-data:

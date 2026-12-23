@@ -36,3 +36,23 @@ under `finance/`. Send a POST to `/tools/call` with a Bearer token and
 
 Run `docker compose down`. To also remove local decision records, run
 `docker compose down --volumes` after exporting any logs you need.
+
+## Local demo after starting Compose
+
+In a second terminal, from the project root, load the same key:
+
+```sh
+set -a
+. ./.env
+set +a
+TOKEN=$(python3 -m scripts.issue_token)
+curl -s http://127.0.0.1:8000/tools/call \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"task_id":"finance-summary","tool":"read_file","arguments":{"path":"finance/summary.txt"}}'
+```
+
+Change the path to `legal/contract.txt` to check the denial response.
+These commands require a POSIX shell such as the macOS default zsh.
+Do not share the signing key or token. The development token issuer runs
+locally and is not an HTTP endpoint.

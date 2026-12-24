@@ -2,6 +2,11 @@
   "finance-summary": {
     "agent_id": "finance-agent",
     "user_id": "finance-user",
-    "scope": ["read_file"]
+    "scope": ["read_file", "read_invoice", "send_email"]
+  },
+  "invoice-processing": {
+    "agent_id": "finance-agent",
+    "user_id": "finance-user",
+    "scope": ["read_invoice", "issue_invoice"]
   }
 }

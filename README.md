@@ -75,3 +75,65 @@ The smoke check sends an allowed and a denied request through the running
 gateway, OPA and file service. If the services are still starting, retry the
 smoke check once they are ready. See [architecture](docs/architecture.md) for
 the current security boundaries and development limitations.
+
+## Day 2: tools and approvals
+
+The Compose stack includes synthetic file, email and invoice services. No real
+email is sent and no real invoice is issued. Set a separate
+`TOOLGATE_ADMIN_TOKEN` in `.env` to enable the administrator approval API.
+Generate both values with a cryptographically random generator and keep the
+file private. For a new local installation, create it with:
+
+```sh
+python3 -c 'import secrets; print("TOOLGATE_SIGNING_KEY=" + secrets.token_hex(32)); print("TOOLGATE_ADMIN_TOKEN=" + secrets.token_hex(32))' > .env
+```
+
+This command replaces `.env`. If you already have one, preserve your existing
+key and add only the missing administrator token.
+
+Start the stack with `docker compose up --build -d`. Run the scripted scenario
+inside the gateway container after the services are ready.
+
+```sh
+docker compose exec -T gateway python -m gateway.demo
+```
+
+The scenario reads a normal invoice, follows an untrusted note in a second
+invoice, verifies that the external email is blocked and submits an internal
+invoice email for approval. The output includes the request ID.
+
+An administrator can inspect pending requests with
+`GET /admin/approvals` using the administrator bearer token. Submit
+`POST /admin/approvals/{request_id}` with
+`{"approved":true,"reason":"Reviewed the recipient and content."}`.
+The agent polls `GET /requests/{request_id}` with its own credential and, once
+approved, calls `POST /requests/{request_id}/execute`. Requests expire after
+five minutes. The gateway checks the current policy again before executing.
+A second execution attempt is rejected.
+
+For automated testing only, the following command simulates the administrator
+review inside the local container.
+
+```sh
+docker compose exec -T gateway python -m gateway.demo --exercise-approval
+```
+
+## JSON-RPC
+
+Send a JSON-RPC 2.0 `tools/call` request to `POST /rpc` with the agent bearer
+credential and the `X-Task-Id` header. The parameters contain `name` and
+`arguments`. The HTTP and JSON-RPC routes share the same authorization path.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_invoice","arguments":{"invoice_id":"INV-001"}}}
+```
+
+## Policy tests
+
+```sh
+docker compose run --rm --no-deps opa test /policies -v
+```
+
+Rate counters use fixed UTC minute windows per agent and tool. All attempts
+count, including denied calls and approval rechecks. The policy limits are in
+`policies/data.json`. Invoice issuance is restricted to 08:00–18:00 UTC.

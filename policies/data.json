@@ -1,0 +1,8 @@
+{
+  "limits": {
+    "read_file": 60,
+    "read_invoice": 60,
+    "issue_invoice": 10,
+    "send_email": 20
+  }
+}

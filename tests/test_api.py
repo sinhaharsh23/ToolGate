@@ -79,3 +79,16 @@ class GatewayApiTests(unittest.TestCase):
         self.assertEqual(self.request().status_code, 403)
         self.evaluate.assert_not_called()
         self.execute.assert_not_called()
+
+    def test_rpc_uses_same_authorization(self):
+        response = self.client.post("/rpc", headers={
+            "Authorization": f"Bearer {self.token}", "X-Task-Id": "finance-summary",
+        }, json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "read_file", "arguments": {"path": "finance/summary.txt"},
+        }})
+        self.assertEqual(response.json()["result"]["status"], "executed")
+        self.evaluate.assert_called_once()
+
+    def test_admin_routes_require_separate_credentials(self):
+        response = self.client.get("/admin/approvals", headers={"Authorization": f"Bearer {self.token}"})
+        self.assertEqual(response.status_code, 401)

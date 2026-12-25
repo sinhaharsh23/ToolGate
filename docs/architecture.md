@@ -51,3 +51,20 @@ sensitive fields require additional classification before real deployment.
 The `contains_invoice` field is supplied by the scripted client in this
 synthetic scenario. A production integration must classify sensitive content
 at a trusted boundary. External recipients are denied regardless of that field.
+
+## Day 3 console and policy management
+
+The browser uses an HTTP-only, same-site session cookie and a CSRF token for
+changes. The administrator token remains separate from agent credentials.
+Server-sent events deliver new decision records to signed-in sessions.
+
+The gateway owns the private OPA instance. It restores the active policy from
+SQLite after an OPA restart. Policy drafts are checked and evaluated with the
+OPA CLI in a temporary directory with restricted capabilities and timeouts.
+Publishing and evaluation are serialized within the single gateway process.
+Multiple gateway replicas are outside the current deployment model.
+
+Policy comparisons use redacted recorded context and cover the most recent
+200 calls. Policy administrators must review changes involving redacted fields
+separately. Dry-run can execute policy-denied actions and is intended for
+synthetic services during this evaluation.

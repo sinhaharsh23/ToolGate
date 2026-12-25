@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ToolGate · Security console</title>
+  <link rel="stylesheet" href="/console/assets/console.css">
+  <script src="/console/assets/console.js" defer></script>
+</head>
+<body>
+  <section id="login" class="login-shell" hidden>
+    <div class="login-card">
+      <div class="brand"><span class="mark">TG</span><span>ToolGate</span></div>
+      <h1>Security console</h1>
+      <p>Sign in with the administrator token configured for this installation.</p>
+      <form id="login-form">
+        <label for="token">Administrator token</label>
+        <input id="token" type="password" required autocomplete="current-password">
+        <button class="primary" type="submit">Sign in</button>
+      </form>
+      <p id="login-error" class="error" role="alert"></p>
+    </div>
+  </section>
+  <div id="shell" class="shell" hidden>
+    <aside>
+      <div class="brand"><span class="mark">TG</span><span>ToolGate<small>Security console</small></span></div>
+      <nav aria-label="Console navigation">
+        <button data-page="overview" class="selected">Overview</button>
+        <button data-page="decisions">Decision log</button>
+        <button data-page="approvals">Approvals <span id="pending-badge" class="badge">0</span></button>
+        <button data-page="policies">Policy editor</button>
+        <button data-page="settings">Enforcement</button>
+      </nav>
+      <div class="aside-bottom"><span>Administrator session</span><button id="logout">Sign out</button></div>
+    </aside>
+    <main>
+      <header class="topbar"><span>Workspace / <strong id="crumb">Overview</strong></span>
+        <span id="connection" class="connection">Connecting</span></header>
+      <div id="notice" role="status" hidden></div>
+      <section id="overview" class="page">
+        <div class="eyebrow">Workspace</div><h1>Security overview</h1>
+        <p>Monitor tool authorization decisions and policy service health.</p>
+        <div class="metrics">
+          <article><span>Total decisions</span><strong id="total">0</strong></article>
+          <article><span>Allowed</span><strong id="allowed" class="green">0</strong></article>
+          <article><span>Denied</span><strong id="denied" class="red">0</strong></article>
+          <article><span>Pending approvals</span><strong id="pending" class="amber">0</strong></article>
+        </div>
+        <div class="panel"><h2>System status</h2><div class="status-grid">
+          <div>OPA service <strong id="opa-status">Unknown</strong></div>
+          <div>Enforcement <strong id="mode-status">Unknown</strong></div>
+          <div>Active policy <strong id="version-status">Unknown</strong></div>
+        </div></div>
+        <div class="panel"><h2>Policy rule hits</h2><p>Decisions grouped by matched rule.</p><div id="hits"></div></div>
+        <div class="panel"><h2>Recent decisions</h2><div id="recent" class="table-wrap"></div></div>
+      </section>
+      <section id="decisions" class="page" hidden>
+        <div class="eyebrow">Audit</div><h1>Decision log</h1>
+        <p>Search recorded calls by request ID, rule or task.</p>
+        <form id="filters" class="filters">
+          <input name="q" placeholder="Request, rule or task" aria-label="Search">
+          <input name="agent_id" placeholder="Agent ID" aria-label="Agent ID">
+          <input name="tool" placeholder="Tool name" aria-label="Tool name">
+          <select name="outcome" aria-label="Outcome"><option value="">All outcomes</option><option>allow</option><option>deny</option><option>needs_approval</option></select>
+          <button class="primary">Search</button>
+        </form>
+        <div id="log-table" class="table-wrap panel"></div>
+        <button id="more" hidden>Load older decisions</button>
+      </section>
+      <section id="approvals" class="page" hidden>
+        <div class="eyebrow">Human review</div><h1>Approval queue</h1>
+        <p>Review the exact requested action before approving or rejecting it.</p>
+        <button id="refresh-approvals">Refresh queue</button><div id="approval-list"></div>
+      </section>
+      <section id="policies" class="page" hidden>
+        <div class="eyebrow">Authorization</div><h1>Policy editor</h1>
+        <p>Test a Rego draft against recorded calls before publishing.</p>
+        <div class="panel">
+          <div class="editor-head"><h2>Rego source</h2><span id="editor-version" class="tag"></span></div>
+          <textarea id="source" spellcheck="false" aria-label="Rego policy source"></textarea>
+          <div class="actions"><button id="test-draft" class="primary">Test draft</button>
+            <input id="note" placeholder="Change summary" aria-label="Change summary" maxlength="300">
+            <button id="publish" disabled>Publish tested draft</button></div>
+          <div id="comparison"></div>
+        </div>
+        <div class="panel"><h2>Version history</h2><div id="history"></div></div>
+      </section>
+      <section id="settings" class="page" hidden>
+        <div class="eyebrow">Configuration</div><h1>Enforcement mode</h1>
+        <p>Control how policy decisions affect registered tool calls.</p>
+        <div class="panel"><h2 id="current-mode"></h2>
+          <p>Dry-run executes registered calls while recording the policy decision. Authentication and OPA availability checks remain active. Use only with safe test tools.</p>
+          <div class="actions"><button id="enforce" class="primary">Enable enforcement</button><button id="dry-run">Enable dry-run</button></div>
+        </div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

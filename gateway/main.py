@@ -1,5 +1,4 @@
 """HTTP and JSON-RPC entry points for ToolGate."""
-import hmac
 import json
 import os
 from pathlib import Path
@@ -8,7 +7,9 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from gateway.identity import Identity, InvalidIdentity, verify_token
-from gateway.policy import OpaClient
+from gateway.console_store import ConsoleStore
+from gateway.managed_policy import ManagedPolicy
+from gateway.console import install_console
 from gateway.service import Gateway
 from gateway.store import DecisionStore
 from gateway.upstream import http_tool
@@ -42,13 +43,17 @@ def create_app() -> FastAPI:
     admin_token = os.environ.get("TOOLGATE_ADMIN_TOKEN", "")
     tasks = json.loads(Path(os.environ.get("TOOLGATE_TASKS", "config/tasks.json")).read_text())
     store = DecisionStore(os.environ.get("TOOLGATE_DB", "data/toolgate.sqlite"))
+    initial_policy = Path(os.environ.get("TOOLGATE_POLICY_FILE", "policies/authz.rego")).read_text()
+    limits = json.loads(Path(os.environ.get("TOOLGATE_LIMITS_FILE", "policies/data.json")).read_text())["limits"]
+    console = ConsoleStore(store, initial_policy)
+    policy = ManagedPolicy(os.environ.get("OPA_URL", "http://localhost:8181"), console, limits)
     tools = {
         "read_file": http_tool(os.environ.get("FILES_TOOL_URL", "http://localhost:8001/read-file")),
         "send_email": http_tool(os.environ.get("EMAIL_TOOL_URL", "http://localhost:8002/send-email")),
         "read_invoice": http_tool(os.environ.get("INVOICE_READ_URL", "http://localhost:8003/read-invoice")),
         "issue_invoice": http_tool(os.environ.get("INVOICE_ISSUE_URL", "http://localhost:8003/issue-invoice")),
     }
-    gateway = Gateway(OpaClient(os.environ.get("OPA_URL", "http://localhost:8181")), store, tasks, tools)
+    gateway = Gateway(policy, store, tasks, tools, console)
     app = FastAPI(title="ToolGate", version="0.2.0")
 
     def agent_identity(authorization: str = Header(default="")) -> Identity:
@@ -60,15 +65,11 @@ def create_app() -> FastAPI:
         except InvalidIdentity as exc:
             raise HTTPException(status_code=401, detail="Invalid agent credentials.") from exc
 
-    def admin_identity(authorization: str = Header(default="")):
-        scheme, _, token = authorization.partition(" ")
-        if (not admin_token or scheme.lower() != "bearer"
-                or not hmac.compare_digest(token.encode(), admin_token.encode())):
-            raise HTTPException(status_code=401, detail="Administrator credentials required.")
+    admin_identity = install_console(app, console, policy, admin_token)
 
     @app.get("/health")
     def health():
-        return {"status": "up"}
+        return {"status": "up", "opa": policy.health()}
 
     @app.post("/tools/call")
     def call_tool(call: ToolCall, identity: Identity = Depends(agent_identity)):

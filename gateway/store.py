@@ -16,7 +16,8 @@ class DecisionStore:
                     id TEXT PRIMARY KEY, created_at TEXT NOT NULL,
                     agent_id TEXT NOT NULL, user_id TEXT NOT NULL, task_id TEXT NOT NULL,
                     tool TEXT NOT NULL, outcome TEXT NOT NULL, rule_id TEXT NOT NULL,
-                    reason TEXT NOT NULL, execution_status TEXT NOT NULL
+                    reason TEXT NOT NULL, execution_status TEXT NOT NULL,
+                    mode TEXT NOT NULL DEFAULT 'enforce', policy_version TEXT NOT NULL DEFAULT '1'
                 );
                 CREATE TABLE IF NOT EXISTS approvals (
                     request_id TEXT PRIMARY KEY REFERENCES decisions(id),
@@ -35,6 +36,12 @@ class DecisionStore:
                     request_id TEXT PRIMARY KEY REFERENCES decisions(id), context TEXT NOT NULL
                 );
             """)
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(decisions)")}
+            for name, default in (("mode", "enforce"), ("policy_version", "1")):
+                if name not in columns:
+                    connection.execute(
+                        f"ALTER TABLE decisions ADD COLUMN {name} TEXT NOT NULL DEFAULT '{default}'"
+                    )
 
     @contextmanager
     def connect(self):
@@ -50,10 +57,12 @@ class DecisionStore:
     def save(self, record: dict, context: dict | None = None):
         with self.connect() as connection:
             connection.execute(
-                """INSERT INTO decisions VALUES (
-                    :id, :created_at, :agent_id, :user_id, :task_id, :tool,
-                    :outcome, :rule_id, :reason, :execution_status
-                )""", record,
+                """INSERT INTO decisions
+                (id, created_at, agent_id, user_id, task_id, tool, outcome, rule_id,
+                 reason, execution_status, mode, policy_version)
+                VALUES (:id, :created_at, :agent_id, :user_id, :task_id, :tool,
+                    :outcome, :rule_id, :reason, :execution_status, :mode, :policy_version)""",
+                {"mode": "enforce", "policy_version": "1", **record},
             )
             if context is not None:
                 safe = {**context, "arguments": dict(context["arguments"])}

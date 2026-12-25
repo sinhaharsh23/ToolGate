@@ -10,6 +10,7 @@ class Decision:
     outcome: str
     rule_id: str
     reason: str
+    policy_version: str = "1"
 
 
 class PolicyUnavailable(RuntimeError):

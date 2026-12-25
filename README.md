@@ -137,3 +137,32 @@ docker compose run --rm --no-deps opa test /policies -v
 Rate counters use fixed UTC minute windows per agent and tool. All attempts
 count, including denied calls and approval rechecks. The policy limits are in
 `policies/data.json`. Invoice issuance is restricted to 08:00–18:00 UTC.
+
+## Day 3: administrator console
+
+Start the Compose stack and open http://127.0.0.1:8000/console. Sign in with
+the separate `TOOLGATE_ADMIN_TOKEN` from your local `.env`. If it is missing,
+generate a random token, add it to `.env`, and recreate the gateway container.
+The console includes a live decision stream, searchable logs, approval review,
+rule hit counts, policy history and enforcement settings.
+
+The policy editor tests a draft against up to 200 recent recorded calls using
+the OPA CLI. Publishing requires a successful test of the exact source against
+the current version. Rollback activates a previous source as a new version.
+Recorded email bodies and common secret fields are redacted, so policies that
+depend on those values cannot be fully compared using the recorded calls.
+The active policy and history persist in the gateway's SQLite volume.
+
+Dry-run executes registered tools even when policy would deny or require
+approval. It retains identity and service-availability checks and records the
+original policy outcome. Use it only with safe tools. Switch back to enforcement
+in the console when the test is finished.
+
+Run the automated console integration check on a fresh test stack with
+
+```sh
+docker compose exec -T gateway python -m gateway.console_smoke
+```
+
+This check publishes and rolls back a test policy and temporarily enables
+dry-run. Avoid running it against an installation in active use.

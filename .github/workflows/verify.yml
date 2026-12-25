@@ -32,7 +32,7 @@ jobs:
       - name: Verify real gateway and OPA
         run: |
           for attempt in $(seq 1 30); do
-            if docker compose exec -T gateway python -m gateway.smoke && docker compose exec -T gateway python -m gateway.demo --exercise-approval; then
+            if docker compose exec -T gateway python -m gateway.smoke && docker compose exec -T gateway python -m gateway.demo --exercise-approval && docker compose exec -T gateway python -m gateway.console_smoke; then
               exit 0
             fi
             sleep 2

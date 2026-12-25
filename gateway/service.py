@@ -9,11 +9,12 @@ from gateway.store import DecisionStore
 
 
 class Gateway:
-    def __init__(self, policy, store: DecisionStore, tasks: dict, tools: dict):
+    def __init__(self, policy, store: DecisionStore, tasks: dict, tools: dict, console=None):
         self.policy = policy
         self.store = store
         self.tasks = tasks
         self.tools = tools
+        self.console = console
 
     def evaluate(self, identity: Identity, task_id: str, tool: str, arguments: dict):
         task = self.tasks.get(task_id)
@@ -38,7 +39,9 @@ class Gateway:
     def call(self, identity: Identity, task_id: str, tool: str, arguments: dict) -> dict:
         request_id = str(uuid4())
         decision, context = self.evaluate(identity, task_id, tool, arguments)
+        mode = self.console.setting("mode") if self.console else "enforce"
         record = {
+            "mode": mode, "policy_version": decision.policy_version,
             "id": request_id,
             "created_at": datetime.now(timezone.utc).isoformat(),
             "agent_id": identity.agent_id, "user_id": identity.user_id,
@@ -50,7 +53,13 @@ class Gateway:
         self.store.save(record, context)
         result = {"request_id": request_id, "decision": decision.outcome,
                   "rule_id": decision.rule_id, "reason": decision.reason}
-        if decision.outcome == "allow":
+        result["mode"] = mode
+        # Dry-run bypasses policy decisions only. Identity, tool registration and
+        # policy-service failures remain mandatory safety checks.
+        if decision.outcome == "allow" or (
+            mode == "dry-run" and context is not None
+            and not decision.rule_id.startswith("system.")
+        ):
             return self.execute(result, tool, arguments)
         if decision.outcome == "needs_approval":
             self.store.queue(request_id, arguments)

@@ -1,7 +1,7 @@
 services:
   opa:
     image: openpolicyagent/opa:1.0.1
-    command: ["run", "--server", "--addr=0.0.0.0:8181", "/policies/authz.rego", "/policies/data.json"]
+    command: ["run", "--server", "--addr=0.0.0.0:8181"]
     volumes:
       - ./policies:/policies:ro
   files:

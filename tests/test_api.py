@@ -24,7 +24,7 @@ class GatewayApiTests(unittest.TestCase):
         })
         self.env.start()
         self.addCleanup(self.env.stop)
-        self.policy = patch("gateway.main.OpaClient")
+        self.policy = patch("gateway.main.ManagedPolicy")
         policy_class = self.policy.start()
         self.addCleanup(self.policy.stop)
         self.evaluate = policy_class.return_value.evaluate

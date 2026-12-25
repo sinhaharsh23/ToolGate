@@ -3,6 +3,7 @@ import json
 import re
 import subprocess
 import tempfile
+import time
 import threading
 from dataclasses import replace
 from pathlib import Path
@@ -111,18 +112,24 @@ class ManagedPolicy:
                 )
                 if check.returncode:
                     raise DraftError(check.stderr[:1500] or check.stdout[:1500] or "Invalid policy.")
-                query = ('[{"id": item.id, "decision": d} | some item in input.cases; '
-                         'd := data.toolgate.authz.decision with input as item.context]')
-                result = subprocess.run(
-                    ["opa", "eval", "--format=json", "--capabilities", str(capabilities),
-                     "--data", str(policy), "--data", str(limits), "--stdin-input", query],
-                    input=json.dumps({"cases": cases}), capture_output=True, text=True, timeout=8,
-                )
-                if result.returncode:
-                    raise DraftError(result.stderr[:1500] or result.stdout[:1500] or "Evaluation failed.")
-                values = json.loads(result.stdout)["result"][0]["expressions"][0]["value"]
-                by_id = {v["id"]: v["decision"] for v in values}
-                decisions = [by_id[c["id"]] for c in cases]
+                # Evaluate each recorded input independently. This keeps the
+                # replacement input identical to a normal gateway request.
+                decisions = []
+                deadline = time.monotonic() + 30
+                for case in cases:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise DraftError("Policy evaluation exceeded its time limit.")
+                    result = subprocess.run(
+                        ["opa", "eval", "--format=json", "--capabilities", str(capabilities),
+                         "--data", str(policy), "--data", str(limits), "--stdin-input",
+                         "data.toolgate.authz.decision"],
+                        input=json.dumps(case["context"]), capture_output=True, text=True,
+                        timeout=min(5, remaining),
+                    )
+                    if result.returncode:
+                        raise DraftError(result.stderr[:1500] or result.stdout[:1500] or "Evaluation failed.")
+                    decisions.append(json.loads(result.stdout)["result"][0]["expressions"][0]["value"])
                 if any(d.get("outcome") not in ("allow", "deny", "needs_approval")
                        or not isinstance(d.get("rule_id"), str)
                        or not isinstance(d.get("reason"), str) for d in decisions):

@@ -1,7 +1,7 @@
 services:
   opa:
-    image: openpolicyagent/opa:1.0.1
-    command: ["run", "--server", "--addr=0.0.0.0:8181"]
+    image: openpolicyagent/opa:1.0.1-static
+    command: ["run", "--server", "--skip-version-check", "--addr=0.0.0.0:8181"]
     volumes:
       - ./policies:/policies:ro
   files:

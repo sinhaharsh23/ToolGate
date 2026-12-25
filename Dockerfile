@@ -1,4 +1,4 @@
-FROM openpolicyagent/opa:1.0.1 AS opa
+FROM openpolicyagent/opa:1.0.1-static AS opa
 FROM python:3.12-slim
 COPY --from=opa /opa /usr/local/bin/opa
 WORKDIR /app

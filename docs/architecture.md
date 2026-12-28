@@ -1,4 +1,4 @@
-# Day 1 architecture
+# ToolGate architecture
 
 The gateway accepts a signed agent credential and a task identifier. It verifies
 the credential and looks up the task in an administrator-controlled registry.
@@ -20,10 +20,8 @@ key can issue credentials, so it must remain with a trusted issuer. Separate
 issuer credentials and stronger service isolation are needed for deployment
 outside a trusted local environment.
 
-The current API is the initial HTTP entry point. JSON-RPC, persistent approvals,
-the console, policy publishing, rate limits and the other mock services remain
-scheduled for later days. A needs-approval decision is held without execution
-until the approval lifecycle is implemented.
+The HTTP and JSON-RPC entry points share the authorization and audit path.
+The subsequent sections describe approvals and policy management.
 
 ## Day 2 approval and policy behavior
 
@@ -68,3 +66,25 @@ Policy comparisons use redacted recorded context and cover the most recent
 200 calls. Policy administrators must review changes involving redacted fields
 separately. Dry-run can execute policy-denied actions and is intended for
 synthetic services during this evaluation.
+
+## Day 4 hardening
+
+First-run setup creates separate random signing and administrator keys.
+Only the gateway receives the keys. The application rejects invalid or
+identical credentials at startup. Container capabilities are dropped and
+privilege escalation is disabled. The gateway image uses a non-root user.
+
+Request bodies have a 128 KiB limit, and tool arguments are checked against
+the registered schema before evaluation. Valid decisions are written to
+SQLite before dispatch. Validation errors omit submitted values. Rate
+reservations from previous windows are removed as new reservations arrive.
+
+The service health endpoint reports degraded status when OPA is down.
+Policy-service errors block execution even in dry-run. Docker health checks
+detect service readiness, and the integration script tests an actual OPA
+stop and restart. The published port remains loopback-only.
+
+This is a single-instance local evaluation system. It does not provide TLS,
+a full identity provider, tamper-proof external audit storage or production
+network isolation. Do not attach real tools without additional security
+review. The mock tools do not open host files or send real messages.

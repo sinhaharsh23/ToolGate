@@ -23,6 +23,15 @@ INVOICES = {
 class ToolHandler(BaseHTTPRequestHandler):
     routes = {}
 
+    def do_GET(self):
+        if self.path != "/health":
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"OK")
+
     def do_POST(self):
         handler = self.routes.get(self.path)
         if handler is None:

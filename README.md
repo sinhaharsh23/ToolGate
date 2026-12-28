@@ -1,27 +1,40 @@
 # ToolGate
 
-ToolGate is a policy gateway for AI agent tool calls. This initial version
-supports a signed development identity, a trusted task registry, one synthetic
-file tool, OPA authorization and SQLite decision records.
+ToolGate is a local least-privilege gateway for agent tool calls. It checks
+signed agent credentials, task assignments and arguments against Open Policy
+Agent (OPA), holds risky calls for administrator review and keeps a SQLite
+decision log. The browser console supports policy comparisons, versioning,
+rollback and dry-run.
 
 ## Development status
 
-Day 1 foundation only. The console, approval queue, additional tools, policy
-publishing, rate limits and release packaging are still in development.
+Days 1–4 implementation is in place. The final release and clean-machine
+acceptance test are planned for Day 5.
 
 ## Start with Docker
 
-Install Docker with Compose. Copy `.env.example` to `.env` and set
-`TOOLGATE_SIGNING_KEY` to a randomly generated secret of at least 32 bytes.
-Start the services with `docker compose up --build`. The gateway listens on
-http://127.0.0.1:8000 and its API documentation is at /docs.
+Install Docker with Compose and Python 3.12 or newer on the host. From the
+project directory, run:
 
-OPA is only available inside the Compose network. Requests fail closed when
-OPA is unavailable. This development configuration is intended for local use.
+```sh
+python3 -m scripts.setup_env
+docker compose up --build --wait --wait-timeout 120
+```
+
+The setup script creates two independent random credentials in a private
+`.env` file. It preserves valid existing credentials and refuses to replace
+an incomplete configuration. Open http://127.0.0.1:8000/console and enter
+the value of `TOOLGATE_ADMIN_TOKEN` from your local file. Never share either
+credential. The API documentation is available at /docs.
+
+Only the gateway is published to the host loopback interface. OPA and mock
+tools use the Compose network. This configuration is intended for local
+evaluation, not a public deployment.
 
 ## Local tests
 
-Run `python3 -m unittest discover -s tests -v` for the dependency-free core tests.
+Install the development dependencies with `python3 -m pip install -e '.[dev]'`,
+then run `python3 -m unittest discover -s tests -v`.
 Run `opa test policies -v` with OPA 1.x installed to test the Rego policy.
 The Rego tests must be run before publishing changes.
 
@@ -79,17 +92,8 @@ the current security boundaries and development limitations.
 ## Day 2: tools and approvals
 
 The Compose stack includes synthetic file, email and invoice services. No real
-email is sent and no real invoice is issued. Set a separate
-`TOOLGATE_ADMIN_TOKEN` in `.env` to enable the administrator approval API.
-Generate both values with a cryptographically random generator and keep the
-file private. For a new local installation, create it with:
-
-```sh
-python3 -c 'import secrets; print("TOOLGATE_SIGNING_KEY=" + secrets.token_hex(32)); print("TOOLGATE_ADMIN_TOKEN=" + secrets.token_hex(32))' > .env
-```
-
-This command replaces `.env`. If you already have one, preserve your existing
-key and add only the missing administrator token.
+email is sent and no real invoice is issued. Use the first-run setup command
+above to generate the local signing key and separate administrator token.
 
 Start the stack with `docker compose up --build -d`. Run the scripted scenario
 inside the gateway container after the services are ready.
@@ -141,8 +145,7 @@ count, including denied calls and approval rechecks. The policy limits are in
 ## Day 3: administrator console
 
 Start the Compose stack and open http://127.0.0.1:8000/console. Sign in with
-the separate `TOOLGATE_ADMIN_TOKEN` from your local `.env`. If it is missing,
-generate a random token, add it to `.env`, and recreate the gateway container.
+the separate `TOOLGATE_ADMIN_TOKEN` from your local `.env`.
 The console includes a live decision stream, searchable logs, approval review,
 rule hit counts, policy history and enforcement settings.
 
@@ -166,3 +169,44 @@ docker compose exec -T gateway python -m gateway.console_smoke
 
 This check publishes and rolls back a test policy and temporarily enables
 dry-run. Avoid running it against an installation in active use.
+
+## Day 4: hardening and integration verification
+
+All five services have health checks. The gateway waits for healthy services
+at startup. `GET /health` returns HTTP 200 while OPA is reachable and HTTP 503
+with `{"status":"degraded","opa":"down"}` when OPA is unavailable. The console
+remains available to show the outage. Valid tool calls fail closed in both
+enforcement modes during an outage.
+
+The gateway rejects malformed requests before policy evaluation, including
+unknown fields on registered tools, incorrect value types, non-finite or
+non-positive invoice amounts, multiple email recipients, and request bodies
+over 128 KiB. Valid calls denied by policy are recorded with the matched
+rule. Invalid credentials and malformed requests receive an HTTP error
+before the decision stage. Agent tokens expire within one hour, and the
+administrator credential cannot equal the signing key.
+
+Run the live integration checks on a synthetic test stack with the original
+policy active and enforcement enabled:
+
+```sh
+docker compose up --build --wait --wait-timeout 120
+docker compose run --rm --no-deps opa test /policies -v
+docker compose exec -T gateway python -m gateway.smoke
+docker compose exec -T gateway python -m gateway.demo --exercise-approval
+docker compose exec -T gateway python -m gateway.console_smoke
+sh scripts/verify_day4.sh
+```
+
+The last script checks blocked and held actions in the audit log, malformed
+arguments and tampered credentials. It stops OPA deliberately, checks all
+registered tools in both modes, restarts OPA, verifies recovery and checks
+the email rate limit. It leaves enforcement enabled and adds synthetic
+decision records and an approval request. Do not run it on an installation
+connected to real tools. The GitHub Actions workflow runs these checks
+against a fresh stack.
+
+If Docker is unavailable, start Docker Desktop before retrying. If the
+gateway is unhealthy, use `docker compose ps` and
+`docker compose logs --tail=50 gateway opa` to investigate.
+Do not include credentials in troubleshooting logs or screenshots.

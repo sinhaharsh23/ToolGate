@@ -25,10 +25,11 @@ jobs:
         run: docker compose run --rm --no-deps opa test /policies -v
         env:
           TOOLGATE_SIGNING_KEY: ci-only-placeholder-key-not-used-for-deployment
+          TOOLGATE_ADMIN_TOKEN: ci-only-placeholder-admin-not-used-for-deployment
       - name: Start Compose stack
         run: |
-          python -c 'import secrets; print("TOOLGATE_SIGNING_KEY=" + secrets.token_hex(32)); print("TOOLGATE_ADMIN_TOKEN=" + secrets.token_hex(32))' > .env
-          docker compose up --build -d
+          python -m scripts.setup_env
+          docker compose up --build --wait --wait-timeout 120
       - name: Verify real gateway and OPA
         run: |
           for attempt in $(seq 1 30); do
@@ -40,6 +41,8 @@ jobs:
           docker compose exec -T gateway python -m gateway.smoke
           docker compose exec -T gateway python -m gateway.demo --exercise-approval
           docker compose exec -T gateway python -m gateway.console_smoke
+      - name: Verify security and OPA recovery
+        run: sh scripts/verify_day4.sh
       - name: Stop test stack
         if: always()
         run: docker compose down --volumes

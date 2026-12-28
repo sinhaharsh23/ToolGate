@@ -88,6 +88,7 @@ class DecisionStore:
     def reserve_rate(self, agent: str, tool: str, now: float | None = None) -> int:
         window = int(time.time() if now is None else now) // 60
         with self.connect() as connection:
+            connection.execute("DELETE FROM rate_windows WHERE window < ?", (window - 1,))
             connection.execute(
                 """INSERT INTO rate_windows VALUES (?, ?, ?, 1)
                 ON CONFLICT(agent_id, tool, window) DO UPDATE SET count = count + 1""",

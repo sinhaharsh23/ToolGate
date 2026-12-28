@@ -33,8 +33,8 @@ class OpaClient:
             with urlopen(request, timeout=self.timeout) as response:
                 result = json.load(response)["result"]
             if (result["outcome"] not in {"allow", "deny", "needs_approval"}
-                    or not isinstance(result["rule_id"], str)
-                    or not isinstance(result["reason"], str)):
+                    or not isinstance(result["rule_id"], str) or not result["rule_id"]
+                    or not isinstance(result["reason"], str) or not result["reason"]):
                 raise ValueError("Invalid decision")
             return Decision(result["outcome"], result["rule_id"], result["reason"])
         except (HTTPError, URLError, TimeoutError, OSError, ValueError, KeyError, TypeError) as exc:

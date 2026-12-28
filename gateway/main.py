@@ -4,7 +4,9 @@ import os
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, RedirectResponse
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from gateway.identity import Identity, InvalidIdentity, verify_token
 from gateway.console_store import ConsoleStore
@@ -13,23 +15,30 @@ from gateway.console import install_console
 from gateway.service import Gateway
 from gateway.store import DecisionStore
 from gateway.upstream import http_tool
+from gateway.http_safety import RequestLimit
+from gateway.validation import Identifier, validate_arguments
 
 
 class ToolCall(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    task_id: str = Field(min_length=1, max_length=128)
-    tool: str = Field(min_length=1, max_length=128)
+    model_config = ConfigDict(extra="forbid", strict=True)
+    task_id: Identifier
+    tool: Identifier
     arguments: dict = Field(max_length=32)
+
+    @model_validator(mode="after")
+    def registered_arguments(self):
+        validate_arguments(self.tool, self.arguments)
+        return self
 
 
 class Review(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", strict=True)
     approved: bool
     reason: str = Field(min_length=1, max_length=500)
 
 
 class RpcCall(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", strict=True)
     jsonrpc: str
     id: str | int
     method: str
@@ -41,6 +50,8 @@ def create_app() -> FastAPI:
     if len(secret) < 32:
         raise RuntimeError("Set TOOLGATE_SIGNING_KEY to at least 32 bytes.")
     admin_token = os.environ.get("TOOLGATE_ADMIN_TOKEN", "")
+    if len(admin_token.encode()) < 32 or admin_token.encode() == secret:
+        raise RuntimeError("Set a separate administrator token of at least 32 bytes.")
     tasks = json.loads(Path(os.environ.get("TOOLGATE_TASKS", "config/tasks.json")).read_text())
     store = DecisionStore(os.environ.get("TOOLGATE_DB", "data/toolgate.sqlite"))
     initial_policy = Path(os.environ.get("TOOLGATE_POLICY_FILE", "policies/authz.rego")).read_text()
@@ -56,6 +67,16 @@ def create_app() -> FastAPI:
     gateway = Gateway(policy, store, tasks, tools, console)
     app = FastAPI(title="ToolGate", version="0.2.0")
 
+    app.add_middleware(RequestLimit)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request, exc):
+        return JSONResponse({"detail": "Invalid request fields."}, status_code=422)
+
+    @app.get("/", include_in_schema=False)
+    def root():
+        return RedirectResponse("/console")
+
     def agent_identity(authorization: str = Header(default="")) -> Identity:
         scheme, _, token = authorization.partition(" ")
         if scheme.lower() != "bearer" or not token:
@@ -69,7 +90,9 @@ def create_app() -> FastAPI:
 
     @app.get("/health")
     def health():
-        return {"status": "up", "opa": policy.health()}
+        opa = policy.health()
+        return JSONResponse({"status": "up" if opa == "up" else "degraded", "opa": opa},
+                            status_code=200 if opa == "up" else 503)
 
     @app.post("/tools/call")
     def call_tool(call: ToolCall, identity: Identity = Depends(agent_identity)):
@@ -90,6 +113,8 @@ def create_app() -> FastAPI:
         if call.method != "tools/call":
             return error(-32601, "Method not found.")
         try:
+            if set(call.params) != {"name", "arguments"}:
+                return error(-32602, "Invalid tool parameters.")
             request = ToolCall(task_id=x_task_id, tool=call.params["name"],
                                arguments=call.params["arguments"])
         except (KeyError, ValidationError):

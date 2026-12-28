@@ -1,19 +1,46 @@
+x-service-security: &service-security
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+x-health-defaults: &health-defaults
+  interval: 5s
+  timeout: 5s
+  retries: 12
+  start_period: 10s
+
 services:
   opa:
+    <<: *service-security
     image: openpolicyagent/opa:1.0.1-static
     command: ["run", "--server", "--skip-version-check", "--addr=0.0.0.0:8181"]
     volumes:
       - ./policies:/policies:ro
+    healthcheck:
+      <<: *health-defaults
+      test: ["CMD", "/opa", "eval", "--fail", 'http.send({"method":"GET","url":"http://127.0.0.1:8181/health"}).status_code == 200']
   files:
+    <<: *service-security
     build: .
     command: ["python", "-m", "gateway.mock_server"]
+    healthcheck:
+      <<: *health-defaults
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=3)"]
   email:
+    <<: *service-security
     build: .
     command: ["python", "-m", "gateway.tool_server", "email"]
+    healthcheck:
+      <<: *health-defaults
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/health', timeout=3)"]
   invoices:
+    <<: *service-security
     build: .
     command: ["python", "-m", "gateway.tool_server", "invoices"]
+    healthcheck:
+      <<: *health-defaults
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/health', timeout=3)"]
   gateway:
+    <<: *service-security
     build: .
     ports:
       - "127.0.0.1:8000:8000"
@@ -22,16 +49,23 @@ services:
       EMAIL_TOOL_URL: http://email:8002/send-email
       INVOICE_READ_URL: http://invoices:8003/read-invoice
       INVOICE_ISSUE_URL: http://invoices:8003/issue-invoice
-      TOOLGATE_ADMIN_TOKEN: ${TOOLGATE_ADMIN_TOKEN:-}
+      TOOLGATE_ADMIN_TOKEN: ${TOOLGATE_ADMIN_TOKEN:?Set TOOLGATE_ADMIN_TOKEN in .env}
       OPA_URL: http://opa:8181
       TOOLGATE_SIGNING_KEY: ${TOOLGATE_SIGNING_KEY:?Set TOOLGATE_SIGNING_KEY in .env}
       TOOLGATE_DB: /app/data/toolgate.sqlite
     volumes:
       - gateway-data:/app/data
     depends_on:
-      - opa
-      - files
-      - email
-      - invoices
+      opa:
+        condition: service_healthy
+      files:
+        condition: service_healthy
+      email:
+        condition: service_healthy
+      invoices:
+        condition: service_healthy
+    healthcheck:
+      <<: *health-defaults
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
 volumes:
   gateway-data:

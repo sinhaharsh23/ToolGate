@@ -6,6 +6,15 @@ from gateway.mock_files import read_file
 
 
 class FileHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path != "/health":
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"OK")
+
     def do_POST(self):
         if self.path != "/read-file":
             self.send_error(404)

@@ -45,7 +45,12 @@ class ManagedPolicy:
     def ensure(self, active):
         try:
             result = self.api("GET", "/v1/policies/toolgate")
-            raw = result.get("result", {}).get("raw")
+            try:
+                raw = result["result"]["raw"]
+                if not isinstance(raw, str):
+                    raise TypeError("Invalid policy source")
+            except (KeyError, TypeError) as exc:
+                raise PolicyUnavailable("OPA returned an invalid policy response.") from exc
         except PolicyUnavailable as exc:
             cause = exc.__cause__
             if not isinstance(cause, HTTPError) or cause.code != 404:

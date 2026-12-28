@@ -3,8 +3,13 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 import time
 from dataclasses import dataclass
+
+
+MAX_TTL = 3600
+IDENTIFIER = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 
 
 class InvalidIdentity(ValueError):
@@ -26,8 +31,11 @@ def decode_part(value: str) -> bytes:
 
 
 def issue_token(identity: Identity, secret: bytes, ttl: int = 3600) -> str:
-    if len(secret) < 32 or ttl <= 0:
-        raise ValueError("A 32-byte secret and positive token lifetime are required.")
+    if len(secret) < 32 or type(ttl) is not int or not 0 < ttl <= MAX_TTL:
+        raise ValueError("A 32-byte secret and token lifetime of 1–3600 seconds are required.")
+    if not all(isinstance(value, str) and IDENTIFIER.fullmatch(value)
+               for value in (identity.agent_id, identity.user_id)):
+        raise ValueError("Invalid identity claims.")
     claims = {"agent_id": identity.agent_id, "user_id": identity.user_id,
               "exp": int(time.time()) + ttl, "aud": "toolgate"}
     payload = encode_part(json.dumps(claims, separators=(",", ":")).encode())
@@ -41,14 +49,14 @@ def verify_token(token: str, secret: bytes) -> Identity:
     try:
         payload, signature = token.split(".")
         expected = hmac.new(secret, payload.encode("ascii"), hashlib.sha256).digest()
-        if not hmac.compare_digest(expected, decode_part(signature)):
+        if not hmac.compare_digest(encode_part(expected), signature):
             raise InvalidIdentity("Invalid credentials.")
         claims = json.loads(decode_part(payload))
         if (claims.get("aud") != "toolgate" or type(claims.get("exp")) is not int
-                or claims["exp"] <= time.time()):
+                or not time.time() < claims["exp"] <= time.time() + MAX_TTL):
             raise InvalidIdentity("Expired or invalid credentials.")
         agent, user = claims.get("agent_id"), claims.get("user_id")
-        if not all(isinstance(value, str) and 0 < len(value) <= 128 for value in (agent, user)):
+        if not all(isinstance(value, str) and IDENTIFIER.fullmatch(value) for value in (agent, user)):
             raise InvalidIdentity("Invalid identity claims.")
         return Identity(agent, user)
     except (ValueError, TypeError, KeyError, UnicodeError, AttributeError) as exc:

@@ -1,0 +1,57 @@
+name: Record ToolGate demonstration
+
+on:
+  push:
+    branches: [demo-recording]
+
+permissions:
+  contents: read
+
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install capture tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg espeak-ng fonts-dejavu-core
+          python -m pip install playwright pillow
+          python -m playwright install --with-deps chromium
+      - name: Extract and install exact release
+        run: |
+          mkdir -p "$RUNNER_TEMP/demo-output"
+          git archive --format=zip --prefix=ToolGate-1.0.0/ c612ec2b8b796e98ed4d16f43f0eccd4ee49806e > "$RUNNER_TEMP/release.zip"
+          unzip -q "$RUNNER_TEMP/release.zip" -d "$RUNNER_TEMP/demo-release"
+          cd "$RUNNER_TEMP/demo-release/ToolGate-1.0.0"
+          start=$(date +%s)
+          python3 -m scripts.setup_env
+          docker compose up --build --wait --wait-timeout 120
+          echo "Install elapsed: $(($(date +%s)-start)) seconds" > "$RUNNER_TEMP/demo-output/install.txt"
+      - name: Capture actual console and narrated evidence
+        working-directory: ${{ runner.temp }}/demo-release/ToolGate-1.0.0
+        run: |
+          export DEMO_OUTPUT="$RUNNER_TEMP/demo-output"
+          python "$GITHUB_WORKSPACE/.github/demo/demo.py"
+          ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1 "$DEMO_OUTPUT/ToolGate-1.0.0-demo.mp4"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ToolGate-demo-video
+          path: |
+            ${{ runner.temp }}/demo-output/ToolGate-1.0.0-demo.mp4
+            ${{ runner.temp }}/demo-output/screen-*.png
+            ${{ runner.temp }}/demo-output/frame-*.png
+      - name: Stop test stack
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/demo-release/ToolGate-1.0.0/.env" ]; then
+            cd "$RUNNER_TEMP/demo-release/ToolGate-1.0.0"
+            docker compose down --volumes
+          fi

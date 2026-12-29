@@ -12,7 +12,7 @@ services:
   opa:
     <<: *service-security
     image: openpolicyagent/opa:1.0.1-static
-    command: ["run", "--server", "--skip-version-check", "--addr=0.0.0.0:8181"]
+    command: ["run", "--server", "--disable-telemetry", "--addr=0.0.0.0:8181"]
     volumes:
       - ./policies:/policies:ro
     healthcheck:
@@ -22,6 +22,8 @@ services:
     <<: *service-security
     build: .
     command: ["python", "-m", "gateway.mock_server"]
+    volumes:
+      - ./fixtures:/app/fixtures:ro
     healthcheck:
       <<: *health-defaults
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=3)"]
@@ -36,6 +38,8 @@ services:
     <<: *service-security
     build: .
     command: ["python", "-m", "gateway.tool_server", "invoices"]
+    volumes:
+      - ./fixtures:/app/fixtures:ro
     healthcheck:
       <<: *health-defaults
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/health', timeout=3)"]
@@ -43,7 +47,7 @@ services:
     <<: *service-security
     build: .
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:${TOOLGATE_PORT:-8000}:8000"
     environment:
       FILES_TOOL_URL: http://files:8001/read-file
       EMAIL_TOOL_URL: http://email:8002/send-email

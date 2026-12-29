@@ -65,7 +65,7 @@ def create_app() -> FastAPI:
         "issue_invoice": http_tool(os.environ.get("INVOICE_ISSUE_URL", "http://localhost:8003/issue-invoice")),
     }
     gateway = Gateway(policy, store, tasks, tools, console)
-    app = FastAPI(title="ToolGate", version="0.2.0")
+    app = FastAPI(title="ToolGate", version="1.0.0")
 
     app.add_middleware(RequestLimit)
 

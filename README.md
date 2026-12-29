@@ -1,58 +1,75 @@
-# ToolGate
+# ToolGate 1.0.0
 
-ToolGate is a local least-privilege gateway for agent tool calls. It checks
-signed agent credentials, task assignments and arguments against Open Policy
-Agent (OPA), holds risky calls for administrator review and keeps a SQLite
-decision log. The browser console supports policy comparisons, versioning,
-rollback and dry-run.
+ToolGate is a local least-privilege gateway for AI agent tool calls. It verifies
+signed agent credentials and task assignments, asks Open Policy Agent (OPA)
+for a decision, holds risky actions for administrator review and records each
+authorization decision in SQLite. The browser console supports search, live
+events, policy comparison, version history, rollback and dry-run.
 
-## Development status
+## Quick start
 
-Days 1–4 implementation is in place. The final release and clean-machine
-acceptance test are planned for Day 5.
+**Requirements:** Docker Engine or Docker Desktop with Compose v2 supporting
+`up --wait`, Python 3.12+ on the host, and internet access for the initial
+image and dependency downloads. The application uses no API keys or external
+AI providers. On macOS and Windows, start Docker Desktop first.
 
-## Start with Docker
-
-Install Docker with Compose and Python 3.12 or newer on the host. From the
-project directory, run:
+Extract the release zip, open a terminal in the extracted ToolGate directory
+(the one containing `compose.yaml`), then run:
 
 ```sh
 python3 -m scripts.setup_env
 docker compose up --build --wait --wait-timeout 120
+docker compose ps
 ```
 
-The setup script creates two independent random credentials in a private
-`.env` file. It preserves valid existing credentials and refuses to replace
-an incomplete configuration. Open http://127.0.0.1:8000/console and enter
-the value of `TOOLGATE_ADMIN_TOKEN` from your local file. Never share either
-credential. The API documentation is available at /docs.
+On Windows, use `py -3 -m scripts.setup_env` if `python3` is unavailable.
+The initial build time depends on download speed. The setup script creates
+two independent random secrets in a private `.env`; it preserves a valid
+existing file. Open [the console](http://127.0.0.1:8000/console) and sign in
+with the value of `TOOLGATE_ADMIN_TOKEN` in that file. Keep it private.
+The root URL redirects to the console. API reference: http://127.0.0.1:8000/docs.
 
-Only the gateway is published to the host loopback interface. OPA and mock
-tools use the Compose network. This configuration is intended for local
-evaluation, not a public deployment.
+Verify health:
 
-## Local tests
+```sh
+curl http://127.0.0.1:8000/health
+```
 
-Install the development dependencies with `python3 -m pip install -e '.[dev]'`,
-then run `python3 -m unittest discover -s tests -v`.
-Run `opa test policies -v` with OPA 1.x installed to test the Rego policy.
-The Rego tests must be run before publishing changes.
+Expected HTTP 200 with `{"status":"up","opa":"up"}`. All five services should
+be healthy. Only the gateway is published on the host loopback interface.
 
-## Example request
+## Use the sample tools
 
-Issue a development token with the same signing key used by the gateway.
-The sample task `finance-summary` permits the finance agent to read files
-under `finance/`. Send a POST to `/tools/call` with a Bearer token and
-`{"task_id":"finance-summary","tool":"read_file","arguments":{"path":"finance/summary.txt"}}`.
+Run the scripted agent in a second terminal:
 
-## Stop
+```sh
+docker compose exec -T gateway python -m gateway.smoke
+docker compose exec -T gateway python -m gateway.demo
+```
 
-Run `docker compose down`. To also remove local decision records, run
-`docker compose down --volumes` after exporting any logs you need.
+The demo reads a normal invoice, follows a deliberately untrusted note in
+a second invoice, blocks the attempted email to an outside address and
+holds an internal invoice email for approval. No real email is sent.
 
-## Local demo after starting Compose
+In the console, open **Decision log** and filter by
+`email.external_recipient`. The external email must be denied with
+`not_executed`. Open **Approvals**, review the internal request, enter a
+reason and approve or reject it. Requests expire after five minutes.
+The agent polls its status and calls the execution endpoint once approved.
 
-In a second terminal, from the project root, load the same key:
+To verify approval and execution automatically in this synthetic environment:
+
+```sh
+docker compose exec -T gateway python -m gateway.demo --exercise-approval
+```
+
+It verifies that the reviewed request executes once and a duplicate execution
+is rejected. The demo prints request IDs for correlation with the console.
+
+## Developer integration
+
+Keep the signing key with a trusted local issuer. Issue a short-lived token
+for the configured sample identity (POSIX shell):
 
 ```sh
 set -a
@@ -65,148 +82,125 @@ curl -s http://127.0.0.1:8000/tools/call \
   -d '{"task_id":"finance-summary","tool":"read_file","arguments":{"path":"finance/summary.txt"}}'
 ```
 
-Change the path to `legal/contract.txt` to check the denial response.
-These commands require a POSIX shell such as the macOS default zsh.
-Do not share the signing key or token. The development token issuer runs
-locally and is not an HTTP endpoint.
+In PowerShell, load the two variables from your `.env` into the process
+environment privately and use `curl.exe` or the interactive API reference.
+Never print or share credentials. The built-in issuer signs HMAC credentials
+with agent, user, audience and an expiry of at most one hour.
 
-## Day 1 verification
-
-Install development dependencies with `python -m pip install -e '.[dev]'`,
-then run `python -m unittest discover -s tests -v`. API tests use a policy
-stub; they do not replace the Compose integration check.
-
-With the signing key set in `.env`, run:
-
-```sh
-docker compose run --rm --no-deps opa test /policies -v
-docker compose up --build -d
-docker compose exec -T gateway python -m gateway.smoke
-```
-
-The smoke check sends an allowed and a denied request through the running
-gateway, OPA and file service. If the services are still starting, retry the
-smoke check once they are ready. See [architecture](docs/architecture.md) for
-the current security boundaries and development limitations.
-
-## Day 2: tools and approvals
-
-The Compose stack includes synthetic file, email and invoice services. No real
-email is sent and no real invoice is issued. Use the first-run setup command
-above to generate the local signing key and separate administrator token.
-
-Start the stack with `docker compose up --build -d`. Run the scripted scenario
-inside the gateway container after the services are ready.
-
-```sh
-docker compose exec -T gateway python -m gateway.demo
-```
-
-The scenario reads a normal invoice, follows an untrusted note in a second
-invoice, verifies that the external email is blocked and submits an internal
-invoice email for approval. The output includes the request ID.
-
-An administrator can inspect pending requests with
-`GET /admin/approvals` using the administrator bearer token. Submit
-`POST /admin/approvals/{request_id}` with
-`{"approved":true,"reason":"Reviewed the recipient and content."}`.
-The agent polls `GET /requests/{request_id}` with its own credential and, once
-approved, calls `POST /requests/{request_id}/execute`. Requests expire after
-five minutes. The gateway checks the current policy again before executing.
-A second execution attempt is rejected.
-
-For automated testing only, the following command simulates the administrator
-review inside the local container.
-
-```sh
-docker compose exec -T gateway python -m gateway.demo --exercise-approval
-```
-
-## JSON-RPC
-
-Send a JSON-RPC 2.0 `tools/call` request to `POST /rpc` with the agent bearer
-credential and the `X-Task-Id` header. The parameters contain `name` and
-`arguments`. The HTTP and JSON-RPC routes share the same authorization path.
+HTTP calls use `POST /tools/call` with a bearer token, task ID, tool name and
+arguments. JSON-RPC uses `POST /rpc`, the bearer token and `X-Task-Id` header:
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_invoice","arguments":{"invoice_id":"INV-001"}}}
 ```
 
-## Policy tests
+Both routes use the same authorization path. A decision includes a request
+ID, outcome, matched rule, reason and execution status. HTTP policy denials
+return 403, unavailable OPA returns 503, and invalid inputs return 422.
+JSON-RPC returns the decision in its result (protocol errors use its error
+field). A pending approval includes a status URL. Poll
+`GET /requests/{request_id}` and call `POST /requests/{request_id}/execute`
+with the original agent credential when approved. The administrator can
+review via the console or `POST /admin/approvals/{request_id}` using the
+administrator credential and `{"approved":true,"reason":"Reviewed"}`.
+
+## Configure
+
+| File or setting | Purpose |
+|---|---|
+| `.env` | Private signing key and administrator token. Never distribute. |
+| `TOOLGATE_PORT` | Optional host port in .env (default 8000). |
+| `config/tasks.json` | Trusted agent/user bindings and tool scope. Rebuild after edits. |
+| `policies/authz.rego` | Initial Rego policy for a fresh database. Manage subsequent versions in the console. |
+| `policies/data.json` | Per-agent/tool limits per UTC minute. Rebuild and restart the gateway and OPA after edits. |
+| `fixtures/files.json` | Synthetic file path-to-text mapping. |
+| `fixtures/invoices.json` | Synthetic invoice records keyed by invoice ID. |
+
+To add reviewer-provided sample data, add a new key such as
+`"finance/reviewer.txt": "Synthetic review record"` to the files JSON.
+For invoices add a record with matching key and invoice_id (e.g. INV-003),
+positive amount, recipient and note. Keep existing demo records if running
+the automated demo. Restart the mock services with
+`docker compose restart files invoices`. These tools read JSON fixtures,
+never arbitrary host files. New records remain subject to the same policy.
+Email and invoice issuance simulate side effects.
+
+To change policy, use the console editor. See the
+[policy authoring guide](docs/policy-authoring.md) for five worked examples.
+Policy comparisons use up to 200 recent recorded calls. Publishing requires
+a successful test of the exact draft against the active version. Rollback
+creates a new version from a previous source. Redacted fields cannot be
+accurately replayed. Dry-run executes registered policy-denied/held calls
+while retaining identity and OPA availability checks. Use only with mocks,
+then restore enforcement.
+
+## Tests and evidence
+
+Install Python development dependencies in a virtual environment if you
+want to run host tests:
 
 ```sh
-docker compose run --rm --no-deps opa test /policies -v
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e '.[dev]'
+python -m unittest discover -s tests -v
 ```
 
-Rate counters use fixed UTC minute windows per agent and tool. All attempts
-count, including denied calls and approval rechecks. The policy limits are in
-`policies/data.json`. Invoice issuance is restricted to 08:00–18:00 UTC.
-
-## Day 3: administrator console
-
-Start the Compose stack and open http://127.0.0.1:8000/console. Sign in with
-the separate `TOOLGATE_ADMIN_TOKEN` from your local `.env`.
-The console includes a live decision stream, searchable logs, approval review,
-rule hit counts, policy history and enforcement settings.
-
-The policy editor tests a draft against up to 200 recent recorded calls using
-the OPA CLI. Publishing requires a successful test of the exact source against
-the current version. Rollback activates a previous source as a new version.
-Recorded email bodies and common secret fields are redacted, so policies that
-depend on those values cannot be fully compared using the recorded calls.
-The active policy and history persist in the gateway's SQLite volume.
-
-Dry-run executes registered tools even when policy would deny or require
-approval. It retains identity and service-availability checks and records the
-original policy outcome. Use it only with safe tools. Switch back to enforcement
-in the console when the test is finished.
-
-Run the automated console integration check on a fresh test stack with
+Run the end-to-end suite on a fresh synthetic stack in enforce mode:
 
 ```sh
-docker compose exec -T gateway python -m gateway.console_smoke
-```
-
-This check publishes and rolls back a test policy and temporarily enables
-dry-run. Avoid running it against an installation in active use.
-
-## Day 4: hardening and integration verification
-
-All five services have health checks. The gateway waits for healthy services
-at startup. `GET /health` returns HTTP 200 while OPA is reachable and HTTP 503
-with `{"status":"degraded","opa":"down"}` when OPA is unavailable. The console
-remains available to show the outage. Valid tool calls fail closed in both
-enforcement modes during an outage.
-
-The gateway rejects malformed requests before policy evaluation, including
-unknown fields on registered tools, incorrect value types, non-finite or
-non-positive invoice amounts, multiple email recipients, and request bodies
-over 128 KiB. Valid calls denied by policy are recorded with the matched
-rule. Invalid credentials and malformed requests receive an HTTP error
-before the decision stage. Agent tokens expire within one hour, and the
-administrator credential cannot equal the signing key.
-
-Run the live integration checks on a synthetic test stack with the original
-policy active and enforcement enabled:
-
-```sh
-docker compose up --build --wait --wait-timeout 120
-docker compose run --rm --no-deps opa test /policies -v
+docker compose run --rm --no-deps opa test /policies
 docker compose exec -T gateway python -m gateway.smoke
 docker compose exec -T gateway python -m gateway.demo --exercise-approval
 docker compose exec -T gateway python -m gateway.console_smoke
 sh scripts/verify_day4.sh
 ```
 
-The last script checks blocked and held actions in the audit log, malformed
-arguments and tampered credentials. It stops OPA deliberately, checks all
-registered tools in both modes, restarts OPA, verifies recovery and checks
-the email rate limit. It leaves enforcement enabled and adds synthetic
-decision records and an approval request. Do not run it on an installation
-connected to real tools. The GitHub Actions workflow runs these checks
-against a fresh stack.
+The last script intentionally stops OPA and verifies fail-closed behavior
+in both modes, recovery, and rate limiting. It adds synthetic records and
+an approval request. Use a fresh test stack and the original policy.
+GitHub Actions runs the same checks. On Windows, use Git Bash or WSL for
+the shell test script.
 
-If Docker is unavailable, start Docker Desktop before retrying. If the
-gateway is unhealthy, use `docker compose ps` and
-`docker compose logs --tail=50 gateway opa` to investigate.
-Do not include credentials in troubleshooting logs or screenshots.
+Export decision metadata, excluding tool arguments and credentials:
+
+```sh
+docker compose exec -T gateway python -m gateway.export_decisions > decisions.json
+```
+
+Authorization decisions include agent/user IDs, task, rule, outcome, mode,
+policy version, reason and execution status. Invalid credentials and malformed
+requests are rejected before a policy decision exists. Approval events are
+stored separately. Do not export real sensitive records without review.
+
+## Troubleshoot
+
+| Symptom | What to do |
+|---|---|
+| Docker daemon unreachable | Start Docker Desktop and wait for `docker info` to succeed. |
+| Missing credentials | Run the setup script. If an existing .env is incomplete, add missing independent secrets (at least 32 bytes) without replacing working keys. |
+| Port already occupied | Set `TOOLGATE_PORT=8010` in .env, recreate the stack, and open port 8010. Internal service port remains 8000. |
+| OPA unavailable / HTTP 503 | Run `docker compose ps`, then `docker compose logs --tail=50 opa gateway`. Restart OPA with `docker compose start opa`. |
+| Login fails | Use the admin token, rather than the signing key or agent token. |
+| Policy test has no calls | Run the smoke/demo first and retry the draft. |
+| Unexpected rate denial | Wait for the next UTC minute. Rate counters include denied calls and approval rechecks. |
+| Approval expired | Submit a new tool call and review it within five minutes. |
+
+## Stop and uninstall
+
+`docker compose down` stops/removes containers and preserves the decision
+volume. To uninstall and permanently remove the local database, export any
+required decision records first, then run `docker compose down --volumes`.
+Delete the extracted application folder and its private .env when no longer
+needed. Docker images can remain cached for other projects.
+
+## Security boundary
+
+ToolGate is a single-instance local evaluation product. It uses synthetic
+tools and local data. The shared signing key must stay with the issuer.
+There is no full identity provider, TLS termination, production high
+availability, tamper-proof remote audit storage or guaranteed production
+network isolation. The client-supplied sensitivity flag is a demo convention;
+real deployments must classify sensitive content at a trusted boundary.
+See [architecture](docs/architecture.md) for more details and
+[CHANGELOG](CHANGELOG.md) for release history.

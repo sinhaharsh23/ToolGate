@@ -15,20 +15,23 @@ def main():
     assert status == 200, (status, policies)
     source = policies["active"]["source"]
     original_version = policies["active"]["version"]
-    assert "files.finance_read" in source
-    draft = source.replace("files.finance_read", "files.finance_read_reviewed")
+    assert 'startswith(input.arguments.path, "finance/")' in source
+    draft = source.replace('startswith(input.arguments.path, "finance/")',
+                           'startswith(input.arguments.path, "finance/invoice-")')
     status, comparison = request("/console/policies/test", admin, {"source": draft})
     assert status == 200 and comparison["tested"] > 0, (status, comparison)
-    assert any(c["proposed"]["rule_id"] == "files.finance_read_reviewed"
+    assert any(c["current"]["outcome"] == "allow" and c["proposed"]["outcome"] == "deny"
                for c in comparison["changes"]), comparison
     status, published = request("/console/policies/publish", admin, {
         "source": draft, "test_id": comparison["test_id"], "note": "CI policy review.",
     })
     assert status == 200 and published["version"] > original_version, (status, published)
     status, result = call(agent, "read_file", {"path": "finance/summary.txt"})
-    assert status == 200 and result["rule_id"] == "files.finance_read_reviewed", (status, result)
+    assert status == 403 and result["detail"]["rule_id"] == "files.path_denied", (status, result)
     status, rollback = request("/console/policies/rollback", admin, {"version": original_version})
     assert status == 200 and rollback["version"] > published["version"], (status, rollback)
+    status, result = call(agent, "read_file", {"path": "finance/summary.txt"})
+    assert status == 200 and result["status"] == "executed", (status, result)
     status, _ = request("/console/mode", admin, {"mode": "dry-run"})
     assert status == 200
     try:

@@ -1,0 +1,55 @@
+name: Verify hosted evaluation
+on:
+  push:
+    branches: [hosted-evaluation]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  hosted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build hosted image
+        run: docker build -f Dockerfile.hosted -t toolgate-hosted .
+      - name: Start isolated hosted image and verify
+        shell: bash
+        run: |
+          export TOOLGATE_ADMIN_TOKEN="$(openssl rand -hex 32)"
+          export TOOLGATE_SIGNING_KEY="$(openssl rand -hex 32)"
+          echo "::add-mask::$TOOLGATE_ADMIN_TOKEN"
+          echo "::add-mask::$TOOLGATE_SIGNING_KEY"
+          docker run -d --name host-test --cap-drop ALL --security-opt no-new-privileges -p 127.0.0.1:10000:10000 -e TOOLGATE_ADMIN_TOKEN -e TOOLGATE_SIGNING_KEY toolgate-hosted
+          for i in $(seq 1 90); do
+            if docker exec host-test test -f /app/data/.hosted-seeded; then break; fi
+            sleep 1
+          done
+          docker exec host-test test -f /app/data/.hosted-seeded
+          curl --fail --silent http://127.0.0.1:10000/health
+          python3 - <<'PY'
+          import json, os
+          from urllib.request import Request, urlopen
+          from urllib.error import HTTPError
+          root = "http://127.0.0.1:10000"
+          try:
+              urlopen(root + "/console/overview")
+          except HTTPError as exc:
+              assert exc.code == 401
+          else:
+              raise AssertionError("Unprotected console")
+          req = Request(root + "/console/overview", headers={"Authorization": "Bearer " + os.environ["TOOLGATE_ADMIN_TOKEN"]})
+          with urlopen(req) as res:
+              data = json.load(res)
+              assert data["opa"] == "up" and data["counts"]["deny"] >= 1
+              assert data["counts"]["allow"] >= 2 and data["counts"]["needs_approval"] >= 1
+          print("Hosted authorization and synthetic demo passed")
+          PY
+      - name: Show container diagnostics
+        if: always()
+        run: docker logs host-test || true
+      - name: Clean up
+        if: always()
+        run: docker rm -f host-test || true

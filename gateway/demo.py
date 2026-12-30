@@ -11,7 +11,7 @@ from gateway.identity import Identity, issue_token
 def request(path: str, token: str, body: dict | None = None) -> tuple[int, dict]:
     data = json.dumps(body).encode() if body is not None else None
     req = Request(
-        "http://127.0.0.1:8000" + path, data=data,
+        os.environ.get("TOOLGATE_DEMO_BASE_URL", "http://127.0.0.1:8000") + path, data=data,
         headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
     )
     try:
